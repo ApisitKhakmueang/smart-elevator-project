@@ -18,11 +18,12 @@ MODEL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(MODEL_DIR))
 
 from baselines import POLICIES  # noqa: E402
-from dispatch_env import DispatchEnv, eta_greedy_assignment  # noqa: E402
+from dispatch_env import DispatchEnv, ResidualDispatchEnv, eta_greedy_assignment  # noqa: E402
 
 PPO_PATH = MODEL_DIR / "ppo_smart_elevator_final"
 VECNORM_PATH = MODEL_DIR / "vec_normalize_final.pkl"
 DISPATCH_PATH = MODEL_DIR / "ppo_dispatch.zip"
+RESIDUAL_PATH = MODEL_DIR / "ppo_residual.zip"
 
 
 class PPOPolicy:
@@ -50,6 +51,7 @@ class PPOPolicy:
 class PPODispatchPolicy:
     """PPO agent that assigns hall calls to cars (see dispatch_env.py)."""
     dispatch = True
+    env_cls = DispatchEnv
 
     def __init__(self, path=DISPATCH_PATH):
         from stable_baselines3 import PPO
@@ -58,6 +60,14 @@ class PPODispatchPolicy:
     def __call__(self, env):
         action, _ = self.model.predict(env.dispatch_obs(), deterministic=True)
         return action
+
+
+class PPOResidualPolicy(PPODispatchPolicy):
+    """PPO agent choosing among the top-3 cars by ETA (see ResidualDispatchEnv)."""
+    env_cls = ResidualDispatchEnv
+
+    def __init__(self, path=RESIDUAL_PATH):
+        super().__init__(path)
 
 
 class Baseline:
@@ -70,7 +80,8 @@ class Baseline:
 
 def run_episode(policy, seed, load):
     np.random.seed(seed)
-    env = DispatchEnv(arrival_batches=load)  # same simulation as SmartElevatorEnv
+    env_cls = getattr(policy, "env_cls", DispatchEnv)
+    env = env_cls(arrival_batches=load)  # all share the SmartElevatorEnv simulation
     env.reset(seed=seed)
     step = env.step if policy.dispatch else env.step_low_level
     info = {}
@@ -127,6 +138,8 @@ def main():
 
     policies = {}
     if not args.no_ppo:
+        if RESIDUAL_PATH.exists():
+            policies["PPO residual (newest)"] = PPOResidualPolicy()
         if DISPATCH_PATH.exists():
             policies["PPO dispatch (new)"] = PPODispatchPolicy()
         policies["PPO per-car (original)"] = PPOPolicy()

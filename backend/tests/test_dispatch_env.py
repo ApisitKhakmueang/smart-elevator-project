@@ -77,3 +77,30 @@ def test_observation_matches_space():
     for _ in range(50):
         obs, *_ = env.step(env.action_space.sample())
     assert env.observation_space.contains(obs)
+
+
+def test_residual_rank_zero_reproduces_eta_greedy_exactly():
+    from dispatch_env import ResidualDispatchEnv
+
+    results = []
+    for env_cls, act in [
+        (DispatchEnv, eta_greedy_assignment),
+        (ResidualDispatchEnv, lambda e: np.zeros(e.num_slots, dtype=int)),
+    ]:
+        np.random.seed(3)
+        env = env_cls(arrival_batches=3)
+        env.reset()
+        for _ in range(200):
+            *_, info = env.step(act(env))
+        results.append((info["total_delivered"], info["sum_hall_wait"], info["total_energy"]))
+    assert results[0] == results[1]
+
+
+def test_residual_observation_matches_space():
+    from dispatch_env import ResidualDispatchEnv
+
+    env = ResidualDispatchEnv(random_load=True)
+    obs, _ = env.reset()
+    for _ in range(50):
+        obs, *_ = env.step(env.action_space.sample())
+    assert env.observation_space.contains(obs)

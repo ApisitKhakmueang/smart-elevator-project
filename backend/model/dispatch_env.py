@@ -128,10 +128,64 @@ class DispatchEnv(SmartElevatorEnv):
         )).astype(np.float32)
 
 
+def eta_ranking(env: DispatchEnv, slot):
+    """Cars ordered by ETA to the slot's floor (ties broken by car index)."""
+    floor = env.slot_floor(slot)
+    return sorted(range(env.num_elevators), key=lambda i: (env.eta(i, floor), i))
+
+
 def eta_greedy_assignment(env: DispatchEnv):
     """Baseline dispatcher: every hall call goes to the car with the lowest ETA."""
     assignment = np.zeros(env.num_slots, dtype=int)
     for s in np.where(env.hall_calls > 0)[0]:
-        floor = env.slot_floor(s)
-        assignment[s] = min(range(env.num_elevators), key=lambda i: env.eta(i, floor))
+        assignment[s] = eta_ranking(env, s)[0]
     return assignment
+
+
+class ResidualDispatchEnv(DispatchEnv):
+    """Residual variant: per hall call the agent picks the 1st, 2nd or 3rd best car by ETA.
+
+    Action 0 everywhere reproduces ETA-greedy exactly, so the agent only has to
+    learn *when to deviate* from the closest car (e.g. it is busy, or sending
+    it would leave part of the building uncovered).
+    """
+
+    TOP_K = 3
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        k = self.TOP_K
+        self.action_space = spaces.MultiDiscrete([k] * self.num_slots)
+        # extra per (slot, rank): ETA, car load, calls greedy already gives that car
+        extra = self.num_slots * k * 3
+        size = self.observation_space.shape[0] + extra
+        self.observation_space = spaces.Box(low=-1.0, high=2.0, shape=(size,), dtype=np.float32)
+
+    def candidates(self):
+        """(num_slots, TOP_K) car indices; rows for inactive slots are unused."""
+        cands = np.zeros((self.num_slots, self.TOP_K), dtype=int)
+        for s in np.where(self.hall_calls > 0)[0]:
+            cands[s] = eta_ranking(self, s)[: self.TOP_K]
+        return cands
+
+    def step(self, ranks):
+        cands = self.candidates()
+        assignment = cands[np.arange(self.num_slots), np.asarray(ranks)]
+        return self.step_low_level(self.low_level_actions(assignment), dispatch=True)
+
+    def dispatch_obs(self):
+        base = super().dispatch_obs()
+        cands = self.candidates()
+        active = self.hall_calls > 0
+        load = self.car_calls.sum(axis=1)
+        greedy_counts = np.bincount(cands[active, 0], minlength=self.num_elevators)
+        extra = np.zeros((self.num_slots, self.TOP_K, 3))
+        for s in np.where(active)[0]:
+            floor = self.slot_floor(s)
+            for r, car in enumerate(cands[s]):
+                extra[s, r] = (
+                    self.eta(car, floor) / (2 * self.num_floors),
+                    load[car] / CAPACITY,
+                    min(greedy_counts[car], 5) / 5,
+                )
+        return np.concatenate((base, extra.flatten())).astype(np.float32)
