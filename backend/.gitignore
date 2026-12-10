@@ -1,0 +1,4 @@
+__pycache__/
+model/dispatch_checkpoints/
+model/models_backup/
+model/*_tensorboard/

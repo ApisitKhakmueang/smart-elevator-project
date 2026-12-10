@@ -18,10 +18,11 @@ MODEL_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(MODEL_DIR))
 
 from baselines import POLICIES  # noqa: E402
-from enviroment_final import SmartElevatorEnv  # noqa: E402
+from dispatch_env import DispatchEnv, eta_greedy_assignment  # noqa: E402
 
 PPO_PATH = MODEL_DIR / "ppo_smart_elevator_final"
 VECNORM_PATH = MODEL_DIR / "vec_normalize_final.pkl"
+DISPATCH_PATH = MODEL_DIR / "ppo_dispatch.zip"
 
 
 class PPOPolicy:
@@ -38,20 +39,44 @@ class PPOPolicy:
             self.vecnorm: VecNormalize = pickle.load(f)
         self.vecnorm.training = False
 
+    dispatch = False  # outputs per-car up/stop/down
+
     def __call__(self, env):
         obs = self.vecnorm.normalize_obs(env._get_observation()[None, :])
         action, _ = self.model.predict(obs, deterministic=True)
         return action[0]
 
 
+class PPODispatchPolicy:
+    """PPO agent that assigns hall calls to cars (see dispatch_env.py)."""
+    dispatch = True
+
+    def __init__(self, path=DISPATCH_PATH):
+        from stable_baselines3 import PPO
+        self.model = PPO.load(path, device="cpu")
+
+    def __call__(self, env):
+        action, _ = self.model.predict(env.dispatch_obs(), deterministic=True)
+        return action
+
+
+class Baseline:
+    def __init__(self, fn, dispatch):
+        self.fn, self.dispatch = fn, dispatch
+
+    def __call__(self, env):
+        return self.fn(env)
+
+
 def run_episode(policy, seed, load):
     np.random.seed(seed)
-    env = SmartElevatorEnv(arrival_batches=load)
+    env = DispatchEnv(arrival_batches=load)  # same simulation as SmartElevatorEnv
     env.reset(seed=seed)
+    step = env.step if policy.dispatch else env.step_low_level
     info = {}
     truncated = False
     while not truncated:
-        _, _, _, truncated, info = env.step(policy(env))
+        _, _, _, truncated, info = step(policy(env))
     return info
 
 
@@ -97,11 +122,16 @@ def main():
     parser.add_argument("--episodes", type=int, default=100)
     parser.add_argument("--loads", type=int, nargs="+", default=[1, 4],
                         help="traffic multipliers; 1 = training load (0.2 arrivals/step)")
-    parser.add_argument("--no-ppo", action="store_true", help="skip the PPO model")
+    parser.add_argument("--no-ppo", action="store_true", help="skip the PPO models")
     args = parser.parse_args()
 
-    policies = {} if args.no_ppo else {"PPO (trained)": PPOPolicy()}
-    policies.update(POLICIES)
+    policies = {}
+    if not args.no_ppo:
+        if DISPATCH_PATH.exists():
+            policies["PPO dispatch (new)"] = PPODispatchPolicy()
+        policies["PPO per-car (original)"] = PPOPolicy()
+    policies["ETA-greedy dispatch"] = Baseline(eta_greedy_assignment, dispatch=True)
+    policies.update({name: Baseline(fn, dispatch=False) for name, fn in POLICIES.items()})
     seeds = range(args.episodes)
 
     for load in args.loads:
