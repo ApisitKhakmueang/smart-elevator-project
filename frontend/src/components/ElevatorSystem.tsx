@@ -1,11 +1,11 @@
 'use client';
 
-import React from 'react';
-import { useElevatorWebsocket } from '../hook/useElevatorWebsocket';
+import React, { useState } from 'react';
+import { LOADS, Load, useElevatorWebsocket } from '../hook/useElevatorWebsocket';
 
 const NUM_ELEVATORS = 6;
 const TOTAL_FLOORS = 10;
-const ROW_H = 50; // px per floor row
+const ROW_H = 50; // px per floor row on small screens; on lg+ rows share the viewport height
 const CAR_INSET = 5; // px gap between car and row edge
 // Backend sends one step per second (STEP_DELAY); a bit shorter so cars settle before the next step
 const CAR_MOVE_MS = 800;
@@ -109,9 +109,10 @@ function MovingCar({ car }: { car: Car }) {
   return (
     <div
       className="absolute inset-x-1 transition-[top] ease-in-out motion-reduce:transition-none"
+      // % of the shaft height, so it works whether rows are fixed (mobile) or stretched (lg+)
       style={{
-        top: (TOTAL_FLOORS - car.floor) * ROW_H + CAR_INSET + 1,
-        height: ROW_H - 1 - CAR_INSET * 2,
+        top: `calc(${((TOTAL_FLOORS - car.floor) * 100) / TOTAL_FLOORS}% + ${CAR_INSET + 1}px)`,
+        height: `calc(${100 / TOTAL_FLOORS}% - ${1 + CAR_INSET * 2}px)`,
         transitionDuration: `${CAR_MOVE_MS}ms`,
       }}
     >
@@ -137,12 +138,42 @@ function MovingCar({ car }: { car: Car }) {
   );
 }
 
+/** Segmented 1× / 2× / 4× traffic switch; picking one restarts the simulation at that load. */
+function LoadSwitch({ value, onChange }: { value: Load; onChange: (load: Load) => void }) {
+  return (
+    <div
+      role="group"
+      aria-label="Passenger arrival rate"
+      title="Passenger arrival rate (1× = 0.2 per step)"
+      className="flex h-11 overflow-hidden rounded-[10px] border border-[#2E353B] font-mono text-[13px]"
+    >
+      {LOADS.map((l) => {
+        const active = l === value;
+        return (
+          <button
+            key={l}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(l)}
+            className={`cursor-pointer border-0 px-3.5 ${
+              active ? 'bg-accent font-semibold text-bg' : 'bg-panel text-ink-2 hover:bg-chip'
+            }`}
+          >
+            {l}×
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 const GRID_COLS = { gridTemplateColumns: `52px 104px repeat(${NUM_ELEVATORS}, minmax(0, 1fr))` };
 
 /* ---------- dashboard ---------- */
 
 export default function ElevatorDashboard() {
-  const { data, isConnected } = useElevatorWebsocket();
+  const [load, setLoad] = useState<Load>(1);
+  const { data, isConnected } = useElevatorWebsocket(load);
 
   const step = data?.step ?? 0;
   const totalScore = data?.total_score ?? 0;
@@ -186,10 +217,10 @@ export default function ElevatorDashboard() {
   const scoreTone = (n: number) => (n < 0 ? 'bad' : 'good') as 'bad' | 'good';
 
   return (
-    <div className="min-h-screen bg-bg px-4 py-6 font-sans text-ink sm:px-8 sm:py-7">
-      <div className="mx-auto flex max-w-[1376px] flex-col gap-5">
+    <div className="min-h-screen bg-bg px-4 py-6 font-sans text-ink sm:px-8 sm:py-7 lg:h-screen lg:overflow-hidden lg:py-5">
+      <div className="mx-auto flex max-w-[1376px] flex-col gap-5 lg:h-full lg:gap-4">
         {/* Header */}
-        <header className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-b border-line pb-5">
+        <header className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-b border-line pb-5 lg:pb-4">
           <div className="flex items-center gap-3.5">
             <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-accent">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0E1113" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -211,14 +242,17 @@ export default function ElevatorDashboard() {
             <HeaderStat label="Step reward" value={fmtSigned(currentReward)} tone={scoreTone(currentReward)} />
           </div>
 
-          <div
-            className={`flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-semibold ${
-              isConnected ? 'bg-accent-bg text-accent' : 'bg-[#2A1616] text-bad'
-            }`}
-            role="status"
-          >
-            <span className={`h-2 w-2 rounded-full ${isConnected ? 'animate-pulse bg-accent' : 'bg-bad'}`} />
-            {isConnected ? 'Live · connected' : 'Disconnected'}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              className={`flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-semibold ${
+                isConnected ? 'bg-accent-bg text-accent' : 'bg-[#2A1616] text-bad'
+              }`}
+              role="status"
+            >
+              <span className={`h-2 w-2 rounded-full ${isConnected ? 'animate-pulse bg-accent' : 'bg-bad'}`} />
+              {isConnected ? 'Live · connected' : 'Disconnected'}
+            </div>
+            <LoadSwitch value={load} onChange={setLoad} />
           </div>
         </header>
 
@@ -271,11 +305,11 @@ export default function ElevatorDashboard() {
           </MetricCard>
         </section>
 
-        <div className="flex flex-wrap items-start gap-5">
+        <div className="flex flex-wrap items-start gap-5 lg:min-h-0 lg:flex-1 lg:flex-nowrap lg:items-stretch">
           {/* Building */}
           <section
             aria-label="Building"
-            className="min-w-0 flex-[999_1_640px] overflow-x-auto rounded-2xl border border-line bg-panel px-5 pb-5 pt-[18px]"
+            className="flex min-w-0 flex-[999_1_640px] flex-col overflow-x-auto rounded-2xl border border-line bg-panel px-5 pb-5 pt-[18px] lg:min-h-0"
           >
             <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
@@ -301,7 +335,7 @@ export default function ElevatorDashboard() {
               </div>
             </div>
 
-            <div className="min-w-[640px]">
+            <div className="flex min-w-[640px] flex-col lg:min-h-0 lg:flex-1">
               <div
                 className="grid items-end gap-x-1.5 pb-2 text-xs uppercase tracking-[0.08em] text-muted"
                 style={GRID_COLS}
@@ -323,9 +357,10 @@ export default function ElevatorDashboard() {
                 ))}
               </div>
 
-              <div className="relative">
+              <div className="relative flex flex-col lg:min-h-0 lg:flex-1">
                 {floors.map((f) => (
-                  <div key={f.n} className="grid gap-x-1.5 border-t border-line-soft" style={{ ...GRID_COLS, height: ROW_H }}>
+                  <div key={f.n} className="grid h-[var(--row-h)] gap-x-1.5 border-t border-line-soft lg:h-auto lg:min-h-0 lg:flex-1"
+                    style={{ ...GRID_COLS, ['--row-h' as string]: `${ROW_H}px` }}>
                     <div className="flex items-center font-mono text-[17px] font-semibold text-ink-2">{f.n}</div>
                     <div className="flex items-center gap-1.5">
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-label={`Up calls: ${f.up}`} role="img" className={f.up ? 'text-warn' : 'text-off'}>
@@ -366,8 +401,8 @@ export default function ElevatorDashboard() {
           </section>
 
           {/* Fleet + transit */}
-          <aside aria-label="Fleet" className="flex flex-[1_1_320px] flex-col gap-4">
-            <section className="rounded-2xl border border-line bg-panel px-5 py-[18px]">
+          <aside aria-label="Fleet" className="flex flex-[1_1_320px] flex-col gap-4 lg:min-h-0 lg:w-[320px] lg:flex-none">
+            <section className="rounded-2xl border border-line bg-panel px-5 py-[18px] scroll-thin lg:min-h-0 lg:overflow-y-auto">
               <h2 className="mb-3 mt-0 text-base font-semibold">Fleet</h2>
               {cars.map((c) => {
                 const next = c.dests.length
@@ -401,12 +436,12 @@ export default function ElevatorDashboard() {
               })}
             </section>
 
-            <section className="rounded-2xl border border-line bg-panel px-5 py-[18px]">
+            <section className="flex flex-col rounded-2xl border border-line bg-panel px-5 py-[18px] lg:min-h-[120px] lg:flex-1">
               <h2 className="mb-3 mt-0 text-base font-semibold">Passengers in transit</h2>
               {transit.length === 0 ? (
                 <div className="text-[13px] text-faint">No passengers riding right now</div>
               ) : (
-                <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-2.5 lg:-mr-2 scroll-thin lg:min-h-0 lg:overflow-y-auto lg:pr-2">
                   {transit.map((t) => (
                     <div key={`${t.car.id}-${t.to}`} className="flex items-center gap-2.5 font-mono text-[13px]">
                       <span className="rounded-md bg-chip px-2 py-1">{t.car.short}</span>

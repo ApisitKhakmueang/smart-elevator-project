@@ -30,3 +30,29 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
 }
+
+/* Slim dark scrollbar for panels that scroll inside the dashboard */
+.scroll-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.scroll-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scroll-thin::-webkit-scrollbar-thumb {
+  background: #3A4248;
+  border-radius: 999px;
+}
+.scroll-thin::-webkit-scrollbar-thumb:hover {
+  background: #6B757D;
+}
+.scroll-thin::-webkit-scrollbar-button {
+  display: none;
+}
+/* Firefox (no ::-webkit-scrollbar support) */
+@supports not selector(::-webkit-scrollbar) {
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: #3A4248 transparent;
+  }
+}
