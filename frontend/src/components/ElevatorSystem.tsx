@@ -1,12 +1,145 @@
-// app/page.tsx
 'use client';
 
 import React from 'react';
-import ElevatorShaft, { ElevatorData } from '../components/ElevatorShaft';
 import { useElevatorWebsocket } from '../hook/useElevatorWebsocket';
 
 const NUM_ELEVATORS = 6;
 const TOTAL_FLOORS = 10;
+const ROW_H = 50; // px per floor row
+const CAR_INSET = 5; // px gap between car and row edge
+// Backend sends one step per second (STEP_DELAY); a bit shorter so cars settle before the next step
+const CAR_MOVE_MS = 800;
+
+type Dir = 'up' | 'down' | 'idle';
+
+type Car = {
+  id: number;
+  short: string;
+  floor: number; // 1-based
+  dir: Dir;
+  pax: number;
+  // 1-based destination floors with passenger counts
+  dests: { floor: number; count: number }[];
+};
+
+/* ---------- small icons ---------- */
+
+function PersonIcon({ size = 12, strokeWidth = 2.4 }: { size?: number; strokeWidth?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="7" r="4" />
+      <path d="M4 21c0-4 4-6 8-6s8 2 8 6" />
+    </svg>
+  );
+}
+
+function ArrowIcon({ dir, size = 12 }: { dir: 'up' | 'down'; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {dir === 'up' ? <path d="M12 19V5M6 11l6-6 6 6" /> : <path d="M12 5v14M6 13l6 6 6-6" />}
+    </svg>
+  );
+}
+
+function fmtSigned(n: number) {
+  return (n < 0 ? '−' : '') + Math.abs(n).toFixed(3);
+}
+
+/* ---------- pieces ---------- */
+
+function HeaderStat({ label, value, tone }: { label: string; value: string; tone?: 'bad' | 'good' }) {
+  const color = tone === 'bad' ? 'text-bad' : tone === 'good' ? 'text-accent' : 'text-ink';
+  return (
+    <div>
+      <div className="font-sans text-xs uppercase tracking-[0.08em] text-muted">{label}</div>
+      <div className={`font-mono text-2xl font-semibold tabular-nums ${color}`}>{value}</div>
+    </div>
+  );
+}
+
+function MetricCard({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-[14px] border border-line bg-panel px-[18px] py-4">
+      <div className="text-[13px] text-muted">{label}</div>
+      <div className="mt-2">{children}</div>
+    </div>
+  );
+}
+
+function Unit({ children }: { children: React.ReactNode }) {
+  return <span className="ml-1.5 text-[13px] font-normal text-muted">{children}</span>;
+}
+
+function Pill({ tone, children }: { tone: 'warn' | 'accent'; children: React.ReactNode }) {
+  const cls = tone === 'warn' ? 'bg-warn-bg text-warn' : 'bg-accent-bg text-accent';
+  return (
+    <div className={`flex h-[30px] items-center gap-2 rounded-full px-3 text-[13px] font-semibold ${cls}`}>
+      {children}
+    </div>
+  );
+}
+
+function LegendSwatch({ kind }: { kind: 'moving' | 'idle' | 'dest' | 'hall' }) {
+  if (kind === 'hall') return <span className="h-2 w-2 rounded-full bg-warn" />;
+  const cls =
+    kind === 'moving'
+      ? 'bg-accent'
+      : kind === 'idle'
+        ? 'border-[1.5px] border-solid border-accent'
+        : 'border-[1.5px] border-dashed border-accent';
+  return <span className={`box-border h-2.5 w-3.5 rounded-[3px] ${cls}`} />;
+}
+
+function DestCell({ car, floor }: { car: Car; floor: number }) {
+  const dest = car.floor !== floor && car.dests.some((d) => d.floor === floor);
+  return (
+    <div className="box-border flex bg-cell px-1 py-[5px]">
+      {dest && (
+        <div className="flex flex-1 items-center justify-center rounded-lg border-[1.5px] border-dashed border-accent font-mono text-xs text-accent">
+          {car.short} stop
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One car, absolutely placed in its shaft column; `top` animates so it glides between floors. */
+function MovingCar({ car }: { car: Car }) {
+  const moving = car.dir !== 'idle';
+  return (
+    <div
+      className="absolute inset-x-1 transition-[top] ease-in-out motion-reduce:transition-none"
+      style={{
+        top: (TOTAL_FLOORS - car.floor) * ROW_H + CAR_INSET + 1,
+        height: ROW_H - 1 - CAR_INSET * 2,
+        transitionDuration: `${CAR_MOVE_MS}ms`,
+      }}
+    >
+      {moving ? (
+        <div className="flex h-full items-center justify-center gap-1.5 rounded-lg bg-accent font-mono text-[13px] font-semibold text-bg">
+          <ArrowIcon dir={car.dir as 'up' | 'down'} />
+          {car.short}
+          <span className="flex items-center gap-[3px] rounded-md bg-[rgba(14,17,19,0.16)] px-1.5 py-0.5">
+            <PersonIcon strokeWidth={2.6} />
+            {car.pax}
+          </span>
+        </div>
+      ) : (
+        <div className="box-border flex h-full items-center justify-center gap-2 rounded-lg border-[1.5px] border-accent bg-accent-bg font-mono text-[13px] text-accent-soft">
+          {car.short}
+          <span className="flex items-center gap-[3px] text-muted">
+            <PersonIcon />
+            {car.pax}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const GRID_COLS = { gridTemplateColumns: `52px 104px repeat(${NUM_ELEVATORS}, minmax(0, 1fr))` };
+
+/* ---------- dashboard ---------- */
 
 export default function ElevatorDashboard() {
   const { data, isConnected } = useElevatorWebsocket();
@@ -14,129 +147,281 @@ export default function ElevatorDashboard() {
   const step = data?.step ?? 0;
   const totalScore = data?.total_score ?? 0;
   const currentReward = data?.reward ?? 0;
-  
-  const elevatorsList = data?.elevators ?? Array(NUM_ELEVATORS).fill(0);
-  const directionsList = data?.directions ?? Array(NUM_ELEVATORS).fill(0);
-  
-  // ดึงข้อมูล hall_calls และ car_calls (ป้องกัน Error หากข้อมูลยังไม่มา)
-  const hallCalls = data?.hall_calls ?? Array(20).fill(0);
-  const carCalls = data?.car_calls ?? Array(NUM_ELEVATORS).fill(Array(TOTAL_FLOORS).fill(0));
+
+  const positions = data?.elevators ?? Array(NUM_ELEVATORS).fill(0);
+  const directions = data?.directions ?? Array(NUM_ELEVATORS).fill(0);
+  const hallCalls = data?.hall_calls ?? Array(TOTAL_FLOORS * 2).fill(0);
+  const carCalls: number[][] =
+    data?.car_calls ?? Array.from({ length: NUM_ELEVATORS }, () => Array(TOTAL_FLOORS).fill(0));
+
+  const cars: Car[] = positions.map((pos, i) => {
+    const calls = carCalls[i] ?? [];
+    const d = directions[i] ?? 0;
+    return {
+      id: i + 1,
+      short: `E${i + 1}`,
+      floor: pos + 1,
+      dir: d > 0 ? 'up' : d < 0 ? 'down' : 'idle',
+      pax: calls.reduce((s, c) => s + c, 0),
+      dests: calls
+        .map((count, f) => ({ floor: f + 1, count }))
+        .filter((x) => x.count > 0),
+    };
+  });
+
+  const floors = Array.from({ length: TOTAL_FLOORS }, (_, i) => {
+    const n = TOTAL_FLOORS - i; // 10 → 1
+    const up = hallCalls[n - 1] ?? 0;
+    const down = hallCalls[n - 1 + TOTAL_FLOORS] ?? 0;
+    return { n, up, down, waiting: up + down };
+  });
 
   const m = data?.metrics;
-  const stats = [
-    { label: 'Avg hall wait', value: m ? m.avg_hall_wait.toFixed(2) : '–', unit: 'steps' },
-    { label: 'Avg ride', value: m ? m.avg_ride_time.toFixed(2) : '–', unit: 'steps' },
-    { label: 'Avg journey', value: m ? m.avg_journey_time.toFixed(2) : '–', unit: 'steps' },
-    { label: 'Longest wait', value: m ? String(m.max_hall_wait) : '–', unit: 'steps' },
-    { label: 'Delivered', value: m ? `${m.total_delivered}/${m.total_arrivals}` : '–', unit: 'people' },
-    { label: 'Waiting now', value: m ? `${m.waiting_hall} + ${m.waiting_car}` : '–', unit: 'hall + car' },
-  ];
+  const hallTotal = m?.waiting_hall ?? floors.reduce((s, f) => s + f.waiting, 0);
+  const carTotal = m?.waiting_car ?? cars.reduce((s, c) => s + c.pax, 0);
+  const deliveredPct = m && m.total_arrivals > 0 ? (m.total_delivered / m.total_arrivals) * 100 : 0;
+
+  const transit = cars.flatMap((c) => c.dests.map((d) => ({ car: c, to: d.floor, count: d.count })));
+
+  const scoreTone = (n: number) => (n < 0 ? 'bad' : 'good') as 'bad' | 'good';
 
   return (
-    <div className="min-h-screen bg-[#181818] text-zinc-200 font-sans p-8">
-      <div className="max-w-7xl mx-auto space-y-8">
-        
-        {/* Header แผงควบคุม */}
-        <header className="flex items-center justify-between border-b border-zinc-800 pb-4">
-          <div>
-            <h1 className="text-2xl font-semibold text-white flex items-center gap-3">
-              <span className={`w-3 h-3 rounded-full ${isConnected ? 'bg-[#3ECF8E] animate-pulse' : 'bg-red-500'}`}></span>
-              Smart Elevator Simulation
-            </h1>
-            <div className="flex gap-4 mt-2 text-sm text-zinc-400">
-              <p>Step: <span className="font-mono text-zinc-200">{step}</span></p>
-              <p>Total Score: <span className={`font-mono ${totalScore >= 0 ? 'text-[#3ECF8E]' : 'text-red-400'}`}>
-                {totalScore.toFixed(4)}
-              </span></p>
-              <p>Step Reward: <span className={`font-mono ${currentReward >= 0 ? 'text-[#3ECF8E]' : 'text-red-400'}`}>
-                {currentReward.toFixed(4)}
-              </span></p>
+    <div className="min-h-screen bg-bg px-4 py-6 font-sans text-ink sm:px-8 sm:py-7">
+      <div className="mx-auto flex max-w-[1376px] flex-col gap-5">
+        {/* Header */}
+        <header className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 border-b border-line pb-5">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-accent">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0E1113" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="5" y="3" width="14" height="18" rx="2" />
+                <path d="M9 10l3-3 3 3M9 14l3 3 3-3" />
+              </svg>
+            </div>
+            <div>
+              <h1 className="m-0 text-[22px] font-bold tracking-[-0.01em]">Smart Elevator</h1>
+              <div className="mt-0.5 text-[13px] text-muted">
+                Policy <span className="font-mono text-ink-2">{data?.policy ?? '–'}</span> · 1 step = 1 floor
+              </div>
             </div>
           </div>
-          <div className="bg-[#232323] border border-zinc-800 px-4 py-2 rounded-md">
-            <span className="text-xs text-zinc-500 mr-3">WS STATUS</span>
-            <span className={`text-sm font-mono ${isConnected ? 'text-[#3ECF8E]' : 'text-red-500'}`}>
-              {isConnected ? 'CONNECTED' : 'DISCONNECTED'}
-            </span>
+
+          <div className="flex gap-7">
+            <HeaderStat label="Step" value={String(step)} />
+            <HeaderStat label="Total score" value={fmtSigned(totalScore)} tone={scoreTone(totalScore)} />
+            <HeaderStat label="Step reward" value={fmtSigned(currentReward)} tone={scoreTone(currentReward)} />
+          </div>
+
+          <div
+            className={`flex h-9 items-center gap-2 rounded-full px-3 text-[13px] font-semibold ${
+              isConnected ? 'bg-accent-bg text-accent' : 'bg-[#2A1616] text-bad'
+            }`}
+            role="status"
+          >
+            <span className={`h-2 w-2 rounded-full ${isConnected ? 'animate-pulse bg-accent' : 'bg-bad'}`} />
+            {isConnected ? 'Live · connected' : 'Disconnected'}
           </div>
         </header>
 
-        {/* Per-passenger wait metrics for the current episode */}
-        <section aria-label="Passenger metrics">
-          <div className="text-xs text-zinc-500 mb-2">
-            Policy: <span className="font-mono text-zinc-300">{data?.policy ?? '–'}</span>
-            <span className="ml-3">1 step = 1 floor of travel</span>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-            {stats.map((s) => (
-              <div key={s.label} className="bg-[#1c1c1c] border border-zinc-800 rounded-lg px-4 py-3">
-                <div className="text-xs text-zinc-500">{s.label}</div>
-                <div className="text-xl font-mono text-white tabular-nums">{s.value}</div>
-                <div className="text-[10px] text-zinc-600">{s.unit}</div>
+        {/* Key metrics */}
+        <section aria-label="Key metrics" className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-3">
+          <MetricCard label="Avg hall wait">
+            <div className="font-mono text-[30px] font-semibold tabular-nums">
+              {m ? m.avg_hall_wait.toFixed(2) : '–'}
+              <Unit>steps</Unit>
+            </div>
+          </MetricCard>
+          <MetricCard label="Avg ride">
+            <div className="font-mono text-[30px] font-semibold tabular-nums">
+              {m ? m.avg_ride_time.toFixed(2) : '–'}
+              <Unit>steps</Unit>
+            </div>
+          </MetricCard>
+          <MetricCard label="Avg journey">
+            <div className="font-mono text-[30px] font-semibold tabular-nums">
+              {m ? m.avg_journey_time.toFixed(2) : '–'}
+              <Unit>steps</Unit>
+            </div>
+          </MetricCard>
+          <MetricCard label="Longest wait">
+            <div className="font-mono text-[30px] font-semibold tabular-nums text-warn">
+              {m ? m.max_hall_wait : '–'}
+              <Unit>steps</Unit>
+            </div>
+          </MetricCard>
+          <MetricCard label="Delivered">
+            <div className="font-mono text-[30px] font-semibold tabular-nums">
+              {m ? m.total_delivered : '–'}
+              <span className="text-muted">/{m ? m.total_arrivals : '–'}</span>
+            </div>
+            <div className="mt-2 h-1 rounded-sm bg-line">
+              <div className="h-1 rounded-sm bg-accent transition-[width]" style={{ width: `${deliveredPct}%` }} />
+            </div>
+          </MetricCard>
+          <MetricCard label="Waiting now">
+            <div className="flex gap-4 font-mono">
+              <div className="text-[30px] font-semibold tabular-nums text-warn">
+                {hallTotal}
+                <Unit>in hall</Unit>
               </div>
-            ))}
-          </div>
+              <div className="text-[30px] font-semibold tabular-nums text-accent">
+                {carTotal}
+                <Unit>in cars</Unit>
+              </div>
+            </div>
+          </MetricCard>
         </section>
 
-        {/* พื้นที่แสดงผลหลัก แบ่งเป็น 2 ส่วน */}
-        <div className="flex gap-8 items-start">
-          
-          {/* แผงแสดง Hall Calls (ซ้ายมือ) */}
-          <aside className="w-40 bg-[#1c1c1c] border border-zinc-800 rounded-lg p-3 py-4.5 flex flex-col shadow-lg shrink-0">
-            <div className="text-center text-xs font-bold text-zinc-500 mb-3 tracking-widest">HALL CALLS</div>
-            <div className="flex flex-col space-y-1.5">
-              {/* วนลูปสร้างชั้น 10 ลงมา 1 */}
-              {Array.from({ length: TOTAL_FLOORS }).reverse().map((_, i) => {
-                const floorIndex = TOTAL_FLOORS - 1 - i; // 9 ถึง 0
-                const displayFloor = floorIndex + 1;
-                const upCount = hallCalls[floorIndex]; // 10 ตัวแรก
-                const downCount = hallCalls[floorIndex + 10]; // 10 ตัวหลัง
+        <div className="flex flex-wrap items-start gap-5">
+          {/* Building */}
+          <section
+            aria-label="Building"
+            className="min-w-0 flex-[999_1_640px] overflow-x-auto rounded-2xl border border-line bg-panel px-5 pb-5 pt-[18px]"
+          >
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="m-0 text-base font-semibold">
+                  Building · {TOTAL_FLOORS} floors · {NUM_ELEVATORS} cars
+                </h2>
+                <Pill tone="warn">
+                  <PersonIcon size={14} />
+                  <span>Waiting in hall</span>
+                  <span className="font-mono">{hallTotal}</span>
+                </Pill>
+                <Pill tone="accent">
+                  <PersonIcon size={14} />
+                  <span>Riding in cars</span>
+                  <span className="font-mono">{carTotal}</span>
+                </Pill>
+              </div>
+              <div className="flex flex-wrap gap-4 text-xs text-[#A3ADB5]">
+                <span className="flex items-center gap-1.5"><LegendSwatch kind="moving" />Moving</span>
+                <span className="flex items-center gap-1.5"><LegendSwatch kind="idle" />Idle</span>
+                <span className="flex items-center gap-1.5"><LegendSwatch kind="dest" />Destination</span>
+                <span className="flex items-center gap-1.5"><LegendSwatch kind="hall" />Hall call</span>
+              </div>
+            </div>
 
+            <div className="min-w-[640px]">
+              <div
+                className="grid items-end gap-x-1.5 pb-2 text-xs uppercase tracking-[0.08em] text-muted"
+                style={GRID_COLS}
+              >
+                <div>Floor</div>
+                <div>Hall · waiting</div>
+                {cars.map((c) => (
+                  <div key={c.id} className="flex flex-col items-center gap-1 text-center">
+                    <span>Elevator {c.id}</span>
+                    <span
+                      className={`flex items-center gap-1 font-mono text-xs tracking-normal ${
+                        c.pax ? 'text-accent' : 'text-faint'
+                      }`}
+                    >
+                      <PersonIcon />
+                      {c.pax} inside
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="relative">
+                {floors.map((f) => (
+                  <div key={f.n} className="grid gap-x-1.5 border-t border-line-soft" style={{ ...GRID_COLS, height: ROW_H }}>
+                    <div className="flex items-center font-mono text-[17px] font-semibold text-ink-2">{f.n}</div>
+                    <div className="flex items-center gap-1.5">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-label={`Up calls: ${f.up}`} role="img" className={f.up ? 'text-warn' : 'text-off'}>
+                        <path d="M12 5l8 12H4z" />
+                      </svg>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-label={`Down calls: ${f.down}`} role="img" className={f.down ? 'text-warn' : 'text-off'}>
+                        <path d="M12 19L4 7h16z" />
+                      </svg>
+                      {f.waiting > 0 ? (
+                        <span className="flex h-[26px] items-center gap-1 rounded-full bg-warn-bg px-2 font-mono text-[13px] font-semibold text-warn">
+                          <PersonIcon />
+                          {f.waiting}
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-1 px-2 font-mono text-[13px] text-faint">
+                          <PersonIcon />0
+                        </span>
+                      )}
+                    </div>
+                    {cars.map((c) => (
+                      <DestCell key={c.id} car={c} floor={f.n} />
+                    ))}
+                  </div>
+                ))}
+
+                {/* Car layer: same columns as the rows, cars slide on top of the cells */}
+                <div className="pointer-events-none absolute inset-0 grid gap-x-1.5" style={GRID_COLS}>
+                  <div />
+                  <div />
+                  {cars.map((c) => (
+                    <div key={c.id} className="relative">
+                      <MovingCar car={c} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Fleet + transit */}
+          <aside aria-label="Fleet" className="flex flex-[1_1_320px] flex-col gap-4">
+            <section className="rounded-2xl border border-line bg-panel px-5 py-[18px]">
+              <h2 className="mb-3 mt-0 text-base font-semibold">Fleet</h2>
+              {cars.map((c) => {
+                const next = c.dests.length
+                  ? c.dir === 'down'
+                    ? [...c.dests].reverse().find((d) => d.floor < c.floor) ?? c.dests[0]
+                    : c.dests.find((d) => d.floor > c.floor) ?? c.dests[c.dests.length - 1]
+                  : null;
                 return (
-                  <div key={displayFloor} className="flex items-center justify-between bg-[#232323] p-1.5 rounded border border-zinc-800/50 h-13">
-                    <span className="text-xs font-mono font-bold text-zinc-400 w-4">{displayFloor}</span>
-                    <div className="flex space-x-1">
-                      {/* ปุ่ม UP */}
-                      <div className={`flex flex-col items-center justify-center w-7 h-7 rounded border ${
-                        upCount > 0 ? 'bg-blue-500/10 border-blue-500/50 text-blue-400' : 'bg-zinc-900 border-zinc-800 text-zinc-700'
-                      }`}>
-                        <span className="text-[8px] leading-none mb-0.5">▲</span>
-                        <span className="text-[10px] font-mono leading-none">{upCount}</span>
+                  <div key={c.id} className="flex items-center gap-3 border-t border-line-soft py-2.5">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-chip font-mono text-sm font-semibold">
+                      {c.short}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold">
+                        Floor {c.floor}
+                        {next && next.floor !== c.floor ? ` → ${next.floor}` : ''}
                       </div>
-                      {/* ปุ่ม DOWN */}
-                      <div className={`flex flex-col items-center justify-center w-7 h-7 rounded border ${
-                        downCount > 0 ? 'bg-orange-500/10 border-orange-500/50 text-orange-400' : 'bg-zinc-900 border-zinc-800 text-zinc-700'
-                      }`}>
-                        <span className="text-[10px] font-mono leading-none mb-0.5">{downCount}</span>
-                        <span className="text-[8px] leading-none">▼</span>
+                      <div className="mt-0.5 text-xs text-muted">
+                        {c.pax ? `${c.pax} passenger${c.pax > 1 ? 's' : ''} inside` : 'Empty'}
                       </div>
                     </div>
+                    {c.dir === 'idle' ? (
+                      <span className="rounded-full bg-[#22282D] px-2.5 py-1 text-xs font-semibold text-[#A3ADB5]">Idle</span>
+                    ) : (
+                      <span className="rounded-full bg-accent px-2.5 py-1 text-xs font-semibold text-bg">
+                        {c.dir === 'up' ? 'Up' : 'Down'}
+                      </span>
+                    )}
                   </div>
                 );
               })}
-            </div>
+            </section>
+
+            <section className="rounded-2xl border border-line bg-panel px-5 py-[18px]">
+              <h2 className="mb-3 mt-0 text-base font-semibold">Passengers in transit</h2>
+              {transit.length === 0 ? (
+                <div className="text-[13px] text-faint">No passengers riding right now</div>
+              ) : (
+                <div className="flex flex-col gap-2.5">
+                  {transit.map((t) => (
+                    <div key={`${t.car.id}-${t.to}`} className="flex items-center gap-2.5 font-mono text-[13px]">
+                      <span className="rounded-md bg-chip px-2 py-1">{t.car.short}</span>
+                      <span className="text-muted">Fl {t.car.floor}</span>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#3DDC97" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M5 12h14M13 6l6 6-6 6" />
+                      </svg>
+                      <span className="font-semibold text-accent">Fl {t.to}</span>
+                      <span className="ml-auto text-muted">{t.count} pax</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </aside>
-
-          {/* กริตแสดงลิฟต์ทั้ง 6 ตัว (ขวามือ) */}
-          <main className="flex-1 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-6">
-            {elevatorsList.map((floor, index) => {
-              const dir = directionsList[index];
-              let action: 'IDLE' | 'UP' | 'DOWN' = 'IDLE';
-              if (dir > 0) action = 'UP';
-              else if (dir < 0) action = 'DOWN';
-
-              const elevatorData: ElevatorData = {
-                id: index + 1,
-                floor: floor,
-                action: action,
-                reward: currentReward,
-                carCalls: carCalls[index], // ส่ง array ความต้องการไปแต่ละชั้นของลิฟต์ตัวนี้
-              };
-
-              return <ElevatorShaft key={elevatorData.id} elevator={elevatorData} />;
-            })}
-          </main>
-
         </div>
       </div>
     </div>

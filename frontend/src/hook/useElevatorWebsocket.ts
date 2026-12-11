@@ -1,10 +1,6 @@
 import { useState, useMemo } from 'react';
 import useWebSocket, { ReadyState } from 'react-use-websocket';
 
-interface CarCalls {
-  car_call: number[]
-}
-
 // Per-passenger metrics for the current episode, in simulation steps (1 step = 1 floor of travel)
 export interface ElevatorMetrics {
   avg_hall_wait: number;
@@ -26,7 +22,7 @@ export interface ElevatorState {
   elevators: number[];
   directions: number[];
   hall_calls: number[];
-  car_calls: CarCalls[]; // หรือ number[][] ตามที่ Backend ส่งมา
+  car_calls: number[][]; // per car: passengers bound for each floor (0-indexed)
   reward: number;
   done: boolean;
 }
