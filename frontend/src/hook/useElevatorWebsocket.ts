@@ -14,9 +14,14 @@ export interface ElevatorMetrics {
   energy: number;
 }
 
+// Traffic multiplier: x1 = 0.2 passenger arrivals per step
+export const LOADS = [1, 2, 4] as const;
+export type Load = (typeof LOADS)[number];
+
 export interface ElevatorState {
   step: number;
   policy?: string;
+  load?: number;
   metrics?: ElevatorMetrics;
   total_score: number;
   elevators: number[];
@@ -27,12 +32,13 @@ export interface ElevatorState {
   done: boolean;
 }
 
-export function useElevatorWebsocket() {
+// Changing `load` changes the URL, so the hook reconnects and the backend starts a fresh simulation.
+export function useElevatorWebsocket(load: Load = 1) {
   const [data, setData] = useState<ElevatorState | null>(null);
 
   const wsUrl = useMemo(() => {
-    return `${process.env.NEXT_PUBLIC_BACKEND_WEBSOCKET}/ws/step`;
-  }, []);
+    return `${process.env.NEXT_PUBLIC_BACKEND_WEBSOCKET}/ws/step?load=${load}`;
+  }, [load]);
 
   // 🌟 ใช้ onMessage จัดการข้อมูลโดยตรง แทนการใช้ useEffect
   const { readyState, getWebSocket } = useWebSocket(wsUrl, {

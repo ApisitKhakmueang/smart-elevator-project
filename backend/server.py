@@ -36,9 +36,21 @@ app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"])
 
 
-def new_simulation():
+LOADS = (1, 2, 4)  # traffic multipliers the frontend can pick; x1 = 0.2 arrivals/step
+
+
+def parse_load(value):
+    """Turn the ?load= query value into a supported multiplier (x1 if missing or invalid)."""
+    try:
+        load = int(value)
+    except (TypeError, ValueError):
+        return 1
+    return load if load in LOADS else 1
+
+
+def new_simulation(load=1):
     # every policy runs on the same building simulation (DispatchEnv subclasses SmartElevatorEnv)
-    env = getattr(policy, "env_cls", DispatchEnv)()
+    env = getattr(policy, "env_cls", DispatchEnv)(arrival_batches=load)
     env.reset()
     return env
 
@@ -47,6 +59,7 @@ def snapshot(env, step, total_score, action, reward, info, done):
     return {
         "step": step,
         "policy": POLICY_NAME,
+        "load": int(env.arrival_batches),
         "total_score": float(total_score),
         "elevators": env.elevator_positions.tolist(),
         "directions": env.elevator_directions.tolist(),
@@ -73,8 +86,9 @@ def snapshot(env, step, total_score, action, reward, info, done):
 @app.websocket("/ws/step")
 async def websocket_endpoint(websocket: WebSocket):
     await websocket.accept()
-    print(f"Client connected, policy = {POLICY_NAME}")
-    env = new_simulation()
+    load = parse_load(websocket.query_params.get("load"))
+    print(f"Client connected, policy = {POLICY_NAME}, load = x{load}")
+    env = new_simulation(load)
     total_score, step = 0.0, 0
 
     try:
@@ -88,7 +102,7 @@ async def websocket_endpoint(websocket: WebSocket):
             if truncated:
                 print(f"Episode done: delivered {info['total_delivered']}/{info['total_arrivals']}, "
                       f"avg journey {info['avg_journey_time']:.2f} steps")
-                env = new_simulation()
+                env = new_simulation(load)
                 total_score, step = 0.0, 0
             else:
                 step += 1
