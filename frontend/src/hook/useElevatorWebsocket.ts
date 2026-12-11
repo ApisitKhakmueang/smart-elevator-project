@@ -5,8 +5,23 @@ interface CarCalls {
   car_call: number[]
 }
 
+// Per-passenger metrics for the current episode, in simulation steps (1 step = 1 floor of travel)
+export interface ElevatorMetrics {
+  avg_hall_wait: number;
+  avg_ride_time: number;
+  avg_journey_time: number;
+  max_hall_wait: number;
+  total_arrivals: number;
+  total_delivered: number;
+  waiting_hall: number;
+  waiting_car: number;
+  energy: number;
+}
+
 export interface ElevatorState {
   step: number;
+  policy?: string;
+  metrics?: ElevatorMetrics;
   total_score: number;
   elevators: number[];
   directions: number[];

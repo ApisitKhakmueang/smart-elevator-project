@@ -22,6 +22,16 @@ export default function ElevatorDashboard() {
   const hallCalls = data?.hall_calls ?? Array(20).fill(0);
   const carCalls = data?.car_calls ?? Array(NUM_ELEVATORS).fill(Array(TOTAL_FLOORS).fill(0));
 
+  const m = data?.metrics;
+  const stats = [
+    { label: 'Avg hall wait', value: m ? m.avg_hall_wait.toFixed(2) : '–', unit: 'steps' },
+    { label: 'Avg ride', value: m ? m.avg_ride_time.toFixed(2) : '–', unit: 'steps' },
+    { label: 'Avg journey', value: m ? m.avg_journey_time.toFixed(2) : '–', unit: 'steps' },
+    { label: 'Longest wait', value: m ? String(m.max_hall_wait) : '–', unit: 'steps' },
+    { label: 'Delivered', value: m ? `${m.total_delivered}/${m.total_arrivals}` : '–', unit: 'people' },
+    { label: 'Waiting now', value: m ? `${m.waiting_hall} + ${m.waiting_car}` : '–', unit: 'hall + car' },
+  ];
+
   return (
     <div className="min-h-screen bg-[#181818] text-zinc-200 font-sans p-8">
       <div className="max-w-7xl mx-auto space-y-8">
@@ -50,6 +60,23 @@ export default function ElevatorDashboard() {
             </span>
           </div>
         </header>
+
+        {/* Per-passenger wait metrics for the current episode */}
+        <section aria-label="Passenger metrics">
+          <div className="text-xs text-zinc-500 mb-2">
+            Policy: <span className="font-mono text-zinc-300">{data?.policy ?? '–'}</span>
+            <span className="ml-3">1 step = 1 floor of travel</span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+            {stats.map((s) => (
+              <div key={s.label} className="bg-[#1c1c1c] border border-zinc-800 rounded-lg px-4 py-3">
+                <div className="text-xs text-zinc-500">{s.label}</div>
+                <div className="text-xl font-mono text-white tabular-nums">{s.value}</div>
+                <div className="text-[10px] text-zinc-600">{s.unit}</div>
+              </div>
+            ))}
+          </div>
+        </section>
 
         {/* พื้นที่แสดงผลหลัก แบ่งเป็น 2 ส่วน */}
         <div className="flex gap-8 items-start">
