@@ -67,6 +67,83 @@ to choose rank 1 with 90% probability. Training therefore starts at heuristic le
 *when* the closest car is the wrong choice, for example when that car is busy or when sending it would leave
 part of the building uncovered.
 
+## Training environment
+
+*ภาษาไทย: [README.th.md](README.th.md)*
+
+All agents are trained on the same building simulation, a Gymnasium environment. The dispatch and
+residual environments wrap it and change only what the agent sees, what it decides and how it is rewarded.
+
+### Building simulation (`SmartElevatorEnv`)
+
+| Setting | Value |
+|---|---|
+| Building | 10 floors, 6 cars |
+| Car capacity | 4 passengers |
+| Episode length | 200 steps (truncated; there is no terminal state) |
+| Time unit | 1 step = the time a car takes to travel one floor |
+| Start state | Cars spread across floors 1, 2, 4, 6, 8, 10; nobody waiting |
+| Arrivals | Each step makes `arrival_batches` draws, each adding a passenger with probability 0.2. So x1 traffic = 0.2 passengers/step, x4 = 0.8 |
+| Origin floor | Uniform over the 10 floors |
+| Direction | Up from the ground floor, down from the top floor, otherwise 50/50 |
+| Destination | Uniform over the floors in the chosen direction, drawn when the passenger boards |
+
+Each step runs in this order:
+
+1. Every car moves one floor up or down, or stays.
+2. New passengers arrive and join the hall queue for their floor and direction.
+3. Passengers whose destination is the car's current floor get off, even if the car only passes through.
+4. A car that chose *stop* boards waiting passengers on its floor, first up then down, until it is full.
+5. The clock advances, and the per-passenger metrics (hall wait, ride time, journey time) are updated.
+
+### Dispatch environment (`DispatchEnv`), used for `ppo_dispatch.zip`
+
+The agent assigns hall calls to cars. A fixed SCAN controller turns the assignment into up/down/stop
+for each car: it keeps its direction while targets remain ahead, then heads for the nearest one.
+
+| | |
+|---|---|
+| **Action** | `MultiDiscrete([6] * 20)`: one car index for each of the 20 hall-call slots (10 floors × up/down). Slots with nobody waiting are ignored. |
+| **Observation** | 238 values, scaled to about [-1, 2]: car positions (6), directions (6), load (6), passenger destinations per car (6 × 10), people waiting per slot (20), longest wait per slot (20), ETA of every car to every slot (20 × 6) |
+| **Reward** | `-0.1 × (people waiting + people riding)` `- 0.01 × (steps of waiting beyond 10, summed over waiting passengers)` `- 0.01 × (cars that moved)` |
+| **Traffic** | x1 to x4 (`arrival_batches` 1–4), drawn at random at every reset |
+
+The first reward term is the number of people in the system. Summed over an episode it equals total journey
+time (Little's law), so maximising reward minimises journey time. The second term stops the agent from
+leaving anyone behind, and the third discourages wasted movement.
+
+### Residual environment (`ResidualDispatchEnv`), used for `ppo_residual.zip`
+
+Same simulation, controller, reward and traffic as `DispatchEnv`. Only the action and the observation change.
+
+| | |
+|---|---|
+| **Action** | `MultiDiscrete([3] * 20)`: for each hall call, pick the 1st, 2nd or 3rd car ranked by ETA. Choosing rank 1 everywhere is exactly ETA-greedy. |
+| **Observation** | The 238 values above plus 180 more (418 in total): for each slot and each of its 3 candidate cars, the car's ETA, its load, and how many calls ETA-greedy already gives it |
+
+### Training settings (`train_dispatch.py`)
+
+| Setting | Value |
+|---|---|
+| Algorithm | PPO (Stable-Baselines3), `MlpPolicy`, separate 256-256 networks for policy and value |
+| Parallel environments | 8 (`SubprocVecEnv`) |
+| Total timesteps | 2,000,000 |
+| Rollout / batch / epochs | `n_steps=512`, `batch_size=1024`, `n_epochs=10` |
+| Learning rate | 3e-4, decaying linearly to 0 |
+| Entropy coefficient | 0.001 (residual), 0.005 (dispatch) |
+| γ / GAE λ / clip | 0.99 / 0.95 / 0.2 |
+| Normalisation | `VecNormalize` on rewards only. Observations are already scaled by the environment. |
+| Residual start | The bias of the policy's output layer is set so that rank 1 (ETA-greedy) starts with probability 0.9 |
+
+### Original environment, for comparison (`train_model.py`)
+
+The first version of the project trained PPO on `SmartElevatorEnv` directly, at x1 traffic only.
+Its action is `MultiDiscrete([3] * 6)` (down / stop / up for every car), and its observation has 92 values
+(positions, directions, hall calls, car calls). Its reward is hand-shaped: +20 per passenger delivered, +2 per
+passenger boarded, rewards for moving toward the nearest target, penalties for hitting the top or bottom floor,
+for empty cars bunching on one floor and for opening doors with no one to serve, plus
+`-0.05 × people waiting in halls - 0.1 × people riding`.
+
 ## Architecture
 
 ```
