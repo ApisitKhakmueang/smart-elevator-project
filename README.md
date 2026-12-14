@@ -205,7 +205,6 @@ backend/
 └── tests/                     pytest suite
 frontend/src/
 ├── components/ElevatorSystem.tsx   dashboard and metrics
-├── components/ElevatorShaft.tsx    one elevator shaft
 └── hook/useElevatorWebsocket.ts    WebSocket client
 ```
 
